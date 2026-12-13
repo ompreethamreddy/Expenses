@@ -55,7 +55,10 @@
     if (t.type === 'expense') return expenseDebts(t.payers, t.shares);
     if (t.type === 'settle') {
       // dir 'in': friend gives me money (repayment or borrowing) -> I owe friend more / friend owes me less
-      return t.dir === 'in' ? [{ from: ME, to: t.friend, amount: t.amount }] : [{ from: t.friend, to: ME, amount: t.amount }];
+      // 'applied' = part of a pay-back that settles a debt recorded in the app; the rest settles an older debt and changes no balance
+      const amt = t.applied ?? t.amount;
+      if (amt <= 0) return [];
+      return t.dir === 'in' ? [{ from: ME, to: t.friend, amount: amt }] : [{ from: t.friend, to: ME, amount: amt }];
     }
     return [];
   }

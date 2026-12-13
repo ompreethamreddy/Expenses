@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 const L = window.Ledger, ME = L.ME;
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -598,6 +598,11 @@ function showTxn(t) {
     const debts = L.expenseDebts(t.payers, t.shares);
     if (debts.length) rows += `<div class="day">Who owes whom</div>` + debts.map(x => `<div class="kv"><span>${esc(nameOf(x.from))} → ${esc(nameOf(x.to))}</span><span class="num">${fmt(x.amount)}</span></div>`).join('');
   } else if (t.cat) rows += `<div class="kv"><span>Category</span><span>${esc(t.cat)}</span></div>`;
+  if (t.type === 'settle' && t.kind === 'repay') {
+    const ap = t.applied ?? t.amount;
+    rows += `<div class="day">With ${esc(nameOf(t.friend))}</div><div class="kv"><span>Settled in the app</span><span class="num">${fmt(ap)}</span></div>`;
+    if (ap < t.amount) rows += `<div class="kv"><span>Older debt (not tracked)</span><span class="num">${fmt(t.amount - ap)}</span></div>`;
+  }
   const eff = [d.cash ? `Cash ${fmt(d.cash, { plus: true })}` : '', d.bank ? `Bank ${fmt(d.bank, { plus: true })}` : ''].filter(Boolean).join(' · ') || 'No change';
   rows += `<div class="day">Your balances</div><div class="kv"><span>Effect</span><span class="num">${eff}</span></div>`;
   if (t.desc && t.type !== 'expense' && t.type !== 'income') rows += `<div class="kv"><span>Note</span><span>${esc(t.desc)}</span></div>`;
@@ -652,6 +657,7 @@ function openForm(preset = {}) {
   }, preset);
   if (!F.cat) F.cat = S.cats[0] || 'Other';
   const editing = F.edit;
+  const Dx = editing ? L.compute(S.txns.filter(x => x.id !== editing.id)) : D;
   const body = h('<div></div>');
   const foot = h(`<div><button class="btn" id="fsave">${editing ? 'Save changes' : 'Save'}</button><div class="hint" id="fhint"></div></div>`);
   const head = h(`<div class="seg" id="ftype" style="flex:1;margin-right:12px">${[['expense', 'Expense'], ['in', 'Money in'], ['out', 'Pay friend'], ['transfer', 'Transfer']].map(([k, l]) => `<button data-act="type" data-v="${k}">${l}</button>`).join('')}</div>`);
@@ -763,14 +769,27 @@ function openForm(preset = {}) {
       else if (F.inKind === 'refund') r.txn = { ...base, type: 'refund', amount: total, source: F.source, cat: F.cat };
       else r.txn = { ...base, type: 'settle', dir: 'in', kind: F.inKind, friend: F.friend, amount: total, source: F.source };
       if (r.txn && F.inKind === 'repay') {
-        let owed = D.friendNet.get(F.friend) || 0;
-        if (editing && editing.type === 'settle' && editing.friend === F.friend) owed += editing.dir === 'in' ? editing.amount : -editing.amount;
-        if (total > owed) r.warn = owed > 0 ? `${nameOf(F.friend)} owes you only ${fmt(owed)}. The extra ${fmt(total - owed)} will show as you owing them.` : `${nameOf(F.friend)} doesn't owe you anything. This will show as you owing them.`;
+        const owed = Math.max(0, Dx.friendNet.get(F.friend) || 0), n = nameOf(F.friend);
+        if (total > owed) {
+          r.txn.applied = owed;
+          r.info = owed > 0 ? `${n} owes you ${fmt(owed)} in the app, so that's settled. The extra ${fmt(total - owed)} is recorded as an older debt and won't change ${n}'s balance.`
+            : `${n} doesn't owe you anything in the app, so this is recorded as an older debt and won't change ${n}'s balance. To record a loan, choose Borrowed.`;
+        }
       }
     } else if (F.type === 'out') {
       if (!total) r.err = 'Enter an amount'; else if (!F.friend) r.err = 'Choose a friend'; else if (!F.source) r.err = 'Choose Cash or Bank';
       else if (srcErr()) r.err = srcErr();
-      else r.txn = { ...base, type: 'settle', dir: 'out', kind: F.outKind, friend: F.friend, amount: total, source: F.source };
+      else {
+        r.txn = { ...base, type: 'settle', dir: 'out', kind: F.outKind, friend: F.friend, amount: total, source: F.source };
+        if (F.outKind === 'repay') {
+          const owe = Math.max(0, -(Dx.friendNet.get(F.friend) || 0)), n = nameOf(F.friend);
+          if (total > owe) {
+            r.txn.applied = owe;
+            r.info = owe > 0 ? `You owe ${n} ${fmt(owe)} in the app, so that's settled. The extra ${fmt(total - owe)} is recorded as an older debt and won't make ${n} owe you.`
+              : `You don't owe ${n} anything in the app, so this is recorded as paying an older debt and won't make ${n} owe you. To lend money instead, choose Lend money.`;
+          }
+        }
+      }
     } else if (F.type === 'transfer') {
       if (!total) r.err = 'Enter an amount';
       else r.txn = { ...base, type: 'transfer', from: F.from, to: F.from === 'bank' ? 'cash' : 'bank', amount: total };
@@ -805,7 +824,7 @@ function openForm(preset = {}) {
       }
     }
     const hint = $('#fhint', foot);
-    hint.textContent = r.err || r.warn; hint.classList.toggle('err', !!r.err && !!r.total);
+    hint.textContent = r.err || [r.info, r.warn].filter(Boolean).join('\n'); hint.classList.toggle('err', !!r.err && !!r.total);
     $('#fsave', foot).disabled = !r.txn;
     return r;
   }
@@ -900,6 +919,19 @@ async function boot() {
     if (saved) { S = Object.assign(fresh(), saved); S.settings = Object.assign(fresh().settings, saved.settings); }
   } catch (e) { toast('Storage unavailable: data will not be saved'); }
   applyTheme();
+  if (!S.settings.repayCapped) {
+    const order = S.txns.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.ts || 0) - (b.ts || 0));
+    const done = [];
+    for (const t of order) {
+      if (t.type === 'settle' && t.kind === 'repay' && t.applied === undefined) {
+        const net = L.compute(done).friendNet.get(t.friend) || 0;
+        const cap = Math.max(0, t.dir === 'out' ? -net : net);
+        if (t.amount > cap) t.applied = cap;
+      }
+      done.push(t);
+    }
+    S.settings.repayCapped = true; persist();
+  }
   D = L.compute(S.txns);
   renderAll();
   if (!S.settings.setup && !S.txns.length) setTimeout(() => openingSheet(true), 350);

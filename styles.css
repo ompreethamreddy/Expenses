@@ -233,3 +233,4 @@ summary::-webkit-details-marker{display:none}
 .viewer .xbtn{position:absolute;top:calc(var(--sat) + 12px);right:16px;background:rgba(255,255,255,.16);color:#fff;width:34px;height:34px;border-radius:17px}
 .ttitle .pic svg{width:14px;height:14px;vertical-align:-2px;margin-left:6px;color:var(--faint)}
 .srcbtn{font-size:.9rem}
+.hint{white-space:pre-line}
