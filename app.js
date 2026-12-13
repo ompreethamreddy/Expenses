@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 const L = window.Ledger, ME = L.ME;
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -117,7 +117,8 @@ const friendsSorted = () => S.friends.slice().sort((a, b) => a.name.localeCompar
 /* ---------- haptics / toast ---------- */
 const hapticEl = h('<label class="haptic" aria-hidden="true"><input type="checkbox" switch></label>');
 document.body.appendChild(hapticEl);
-function haptic() { try { hapticEl.click(); } catch (e) {} }
+const ANDROID = !!window.AndroidBridge;
+function haptic() { try { if (ANDROID) window.AndroidBridge.haptic(); else hapticEl.click(); } catch (e) {} }
 let toastTimer;
 function toast(msg, action) {
   const t = $('#toast'); t.innerHTML = `<span>${esc(msg)}</span>`;
@@ -490,7 +491,7 @@ function renderSettings() {
     <button class="setrow" data-s="csv"><span>Export to CSV</span><span class="v">Spreadsheet</span></button>
     <button class="setrow" data-s="remind"><span>Weekly backup reminder</span><span class="switch ${st.backupReminder ? 'on' : ''}"></span></button>
   </div>
-  <p class="hint" style="text-align:left;margin:8px 6px 0">Your data is stored only on this iPhone. Deleting the home screen icon deletes it, so keep a backup in Files or iCloud Drive.</p>
+  <p class="hint" style="text-align:left;margin:8px 6px 0">${ANDROID ? 'Your data is stored only on this phone. Uninstalling the app deletes it, so keep a backup (saved to Downloads › SplitLedger).' : 'Your data is stored only on this iPhone. Deleting the home screen icon deletes it, so keep a backup in Files or iCloud Drive.'}</p>
   <div class="day">Danger zone</div>
   <div class="list"><button class="setrow danger" data-s="reset"><span>Erase all data</span></button></div>
   <p class="hint">SplitLedger ${VERSION} · ${S.txns.length} transactions</p>`;
@@ -549,6 +550,12 @@ function catsSheet() {
 /* ---------- export / import ---------- */
 async function shareOrDownload(name, text, type) {
   const blob = new Blob([text], { type });
+  if (ANDROID) {
+    const b64 = (await blobToDataURL(blob)).split(',')[1];
+    const res = window.AndroidBridge.saveFile(name, b64, type);
+    if (res === 'ok') { toast('Saved to Downloads › SplitLedger'); return true; }
+    toast('Could not save: ' + res); return false;
+  }
   const file = new File([blob], name, { type });
   try {
     if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return true; }
@@ -560,7 +567,7 @@ async function exportJSON() {
   const photos = {};
   for (const id of new Set(S.txns.flatMap(t => t.photos || []))) { const b = await DB.get('p:' + id).catch(() => null); if (b) photos[id] = await blobToDataURL(b); }
   const ok = await shareOrDownload(`SplitLedger-backup-${today()}.json`, JSON.stringify({ app: 'SplitLedger', exported: new Date().toISOString(), data: S, photos }), 'application/json');
-  if (ok) { S.settings.lastBackup = Date.now(); persist(); renderSettings(); renderHome(); toast('Backup created'); }
+  if (ok) { S.settings.lastBackup = Date.now(); persist(); renderSettings(); renderHome(); if (!ANDROID) toast('Backup created'); }
 }
 function exportCSV() {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -937,7 +944,14 @@ async function boot() {
   if (!S.settings.setup && !S.txns.length) setTimeout(() => openingSheet(true), 350);
   cleanupPhotos();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  window.__SLBack = () => {
+    const v = document.querySelector('.viewer'); if (v) { v.click(); return true; }
+    if (sheets.length) { sheets[sheets.length - 1].close(); return true; }
+    if (current !== 'home') { setView('home'); return true; }
+    return false;
+  };
+  if (ANDROID) document.documentElement.classList.add('android');
+  if (!ANDROID && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   window.__SL = { get S() { return S; }, set S(v) { S = v; }, commit, L };
 }
 boot();

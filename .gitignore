@@ -1,0 +1,5 @@
+android/*.p12
+android/*.jks
+android/app/src/main/assets/
+android/**/build/
+android/.gradle/

@@ -1,0 +1,68 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Signing key (from repository secrets)
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+        run: |
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ]; then
+            echo "::warning::Add the ANDROID_KEYSTORE_B64 and ANDROID_KEYSTORE_PASS secrets to build the APK."
+            echo "SKIP=1" >> "$GITHUB_ENV"; exit 0
+          fi
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          echo "KS_FILE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+          echo "KS_PASS=$KS_PASS" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$(grep -o "const VERSION = '[0-9.]*'" app.js | grep -o "[0-9][0-9.]*")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        if: env.SKIP != '1'
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: env.SKIP != '1'
+        with:
+          gradle-version: '8.9'
+
+      - name: Bundle the web app into the APK
+        if: env.SKIP != '1'
+        run: |
+          mkdir -p android/app/src/main/assets/www/icons
+          cp index.html app.js ledger.js styles.css manifest.json android/app/src/main/assets/www/
+          cp icons/*.png android/app/src/main/assets/www/icons/
+
+      - name: Build APK
+        if: env.SKIP != '1'
+        working-directory: android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: gradle assembleRelease --no-daemon
+
+      - name: Publish to the "apk" release
+        if: env.SKIP != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk SplitLedger.apk
+          gh release view apk >/dev/null 2>&1 || gh release create apk --title "SplitLedger for Android" --notes "Latest Android build of SplitLedger. Download SplitLedger.apk below and open it on your Android phone."
+          gh release edit apk --title "SplitLedger for Android (v$VERSION_NAME)"
+          gh release upload apk SplitLedger.apk --clobber
