@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 const L = window.Ledger, ME = L.ME;
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
