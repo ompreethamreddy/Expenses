@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 const L = window.Ledger, ME = L.ME;
-const VERSION = '1.1.1';
+const VERSION = '1.2.0';
 
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -203,7 +203,7 @@ function txRow(t) {
   <div class="tx"><div class="ticon ${ic}">${svg}</div><div class="tmain"><div class="ttitle">${esc(txTitle(t))}</div><div class="tsub">${sub}</div></div>
   <div class="tamt num"><div class="a">${amt}</div>${s2 ? `<div class="s">${s2}</div>` : ''}</div></div></div>`;
 }
-const sortedTxns = () => S.txns.slice().sort((a, b) => b.date.localeCompare(a.date) || (b.ts || 0) - (a.ts || 0));
+const sortedTxns = () => S.txns.slice().sort((a, b) => b.date.localeCompare(a.date) || (a.type === 'opening') - (b.type === 'opening') || (b.ts || 0) - (a.ts || 0));
 
 /* swipe rows + taps (delegated) */
 let openRow = null;
@@ -439,7 +439,7 @@ function renderSettings() {
   <div class="day">Appearance</div>
   <div class="seg" id="theme">${['system', 'light', 'dark'].map(k => `<button class="${st.theme === k ? 'on' : ''}" data-k="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
   <div class="day">Money</div>
-  <div class="list"><button class="setrow" data-s="opening"><span>Opening balance</span><span class="v num">${opening ? fmt((opening.cash || 0) + (opening.bank || 0)) : 'Not set'}</span></button>
+  <div class="list"><button class="setrow" data-s="opening"><span>Opening balance</span><span class="v num">${opening ? fmt((opening.cash || 0) + (opening.bank || 0)) + ' · ' + new Date(opening.date + 'T00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Not set'}</span></button>
   <button class="setrow" data-s="cats"><span>Categories</span><span class="v">${S.cats.length}</span></button></div>
   <div class="day">Backup</div>
   <div class="list">
@@ -477,13 +477,16 @@ function openingSheet(first) {
   const body = h(`<div>${first ? '<p class="muted" style="font-size:.92rem;margin-bottom:6px">Welcome. Enter the money you have right now so your balances start correct. You can change this later in Settings.</p>' : ''}
     <label class="field"><span class="label">Cash in hand</span><input class="input num" inputmode="decimal" placeholder="0" data-k="cash" value="${op ? rupees(op.cash || 0) : ''}"></label>
     <label class="field"><span class="label">Bank account</span><input class="input num" inputmode="decimal" placeholder="0" data-k="bank" value="${op ? rupees(op.bank || 0) : ''}"></label>
+    <label class="field"><span class="label">As of date</span><input class="input" type="date" data-k="date" value="${op ? op.date : today()}" max="${today()}"></label>
+    <p class="hint" style="text-align:left;margin:6px 2px 0">The date your starting balances were correct. Add transactions after this date.</p>
     ${first ? '<button class="link" data-k="restore" style="margin-top:16px;display:block;width:100%;text-align:center">Restore from a backup instead</button>' : ''}</div>`);
   const foot = h(`<button class="btn">${first ? 'Get started' : 'Save'}</button>`);
   const s = openSheet({ title: first ? 'Set up SplitLedger' : 'Opening balance', body, foot, onClose: () => { if (first && !S.settings.setup) { S.settings.setup = true; persist(); } } });
   const restore = $('[data-k="restore"]', body); if (restore) restore.onclick = () => { s.close(); $('#importFile').click(); };
   foot.onclick = () => {
     const cash = toP($('[data-k="cash"]', body).value), bank = toP($('[data-k="bank"]', body).value);
-    if (op) { op.cash = cash; op.bank = bank; } else if (cash || bank) S.txns.push({ id: uid(), type: 'opening', cash, bank, date: today(), ts: Date.now() });
+    const date = $('[data-k="date"]', body).value || today();
+    if (op) { op.cash = cash; op.bank = bank; op.date = date; op.ts = 0; } else if (cash || bank) S.txns.push({ id: uid(), type: 'opening', cash, bank, date, ts: 0 });
     S.settings.setup = true; s.close(); commit(); haptic();
   };
 }
