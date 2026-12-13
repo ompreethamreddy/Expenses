@@ -60,15 +60,20 @@
     return [];
   }
 
+  // A single-source txn, or source 'both' with cashPart (paise) and the rest from bank
+  function addSrc(d, t, sign) {
+    if (t.source === 'both') { d.cash += sign * t.cashPart; d.bank += sign * (t.amount - t.cashPart); }
+    else d[t.source] += sign * t.amount;
+  }
   // Effect on my Cash/Bank
   function txnBalance(t) {
     const d = { cash: 0, bank: 0 };
     switch (t.type) {
       case 'opening': d.cash += t.cash || 0; d.bank += t.bank || 0; break;
-      case 'income': case 'refund': d[t.source] += t.amount; break;
+      case 'income': case 'refund': addSrc(d, t, 1); break;
       case 'expense': for (const p of t.payers) if (p.who === ME) d[p.source] -= p.amount; break;
       case 'transfer': d[t.from] -= t.amount; d[t.to] += t.amount; break;
-      case 'settle': d[t.source] += t.dir === 'in' ? t.amount : -t.amount; break;
+      case 'settle': addSrc(d, t, t.dir === 'in' ? 1 : -1); break;
     }
     return d;
   }

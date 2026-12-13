@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 const L = window.Ledger, ME = L.ME;
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -26,7 +26,7 @@ function dayLabel(d) {
   if (d === y.toISOString().slice(0, 10)) return 'Yesterday';
   return new Date(d + 'T00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 }
-const srcName = s => s === 'cash' ? 'Cash' : 'Bank';
+const srcName = s => s === 'cash' ? 'Cash' : s === 'both' ? 'Cash + Bank' : 'Bank';
 
 const I = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -635,7 +635,8 @@ function editTxn(t) {
     parts: t.shares.map(s => s.who),
     vals: Object.fromEntries((t.split || []).map(s => [s.who, t.method === 'exact' ? rupees(s.value) : String(s.value)])),
   });
-  else if (t.type === 'income' || t.type === 'refund') Object.assign(p, { type: 'in', inKind: t.type, source: t.source });
+  if (t.source === 'both') p.cashPart = rupees(t.cashPart || 0);
+  if (t.type === 'income' || t.type === 'refund') Object.assign(p, { type: 'in', inKind: t.type, source: t.source });
   else if (t.type === 'settle') Object.assign(p, t.dir === 'in' ? { type: 'in', inKind: t.kind, friend: t.friend, source: t.source } : { type: 'out', outKind: t.kind, friend: t.friend, source: t.source });
   else if (t.type === 'transfer') Object.assign(p, { type: 'transfer', from: t.from, to: t.to });
   openForm(p);
@@ -671,7 +672,8 @@ function openForm(preset = {}) {
     const people = (multi ? [{ id: ME, name: 'You' }] : []).concat(friendsSorted());
     return `<div class="pchips">${people.map(p => `<button class="pchip ${multi ? (sel.includes(p.id) ? 'on' : '') : (sel === p.id ? 'on' : '')}" data-act="${act}" data-who="${p.id}">${esc(p.name)}</button>`).join('')}<button class="pchip new" data-act="newfriend" data-for="${act}">+ New</button></div>`;
   };
-  const srcPick = (val, act) => `<div class="srcpick">${['cash', 'bank'].map(s => `<button class="srcbtn ${val === s ? 'on' : ''}" data-act="${act}" data-v="${s}">${s === 'cash' ? I.cash : I.bank}${s === 'cash' ? 'Cash' : 'Bank'}</button>`).join('')}</div>`;
+  const srcPick = (val, act) => `<div class="srcpick">${[['cash', I.cash + 'Cash'], ['bank', I.bank + 'Bank'], ['both', 'Cash + Bank']].map(([s, l]) => `<button class="srcbtn ${val === s ? 'on' : ''}" data-act="${act}" data-v="${s}">${l}</button>`).join('')}</div>
+    ${val === 'both' ? `<div class="bothrow" style="margin-top:10px"><label class="bothcell"><span>${I.cash}Cash</span><input class="input num" data-f="scash" inputmode="decimal" placeholder="₹0" value="${esc(F.cashPart || '')}"></label><div class="bothcell"><span>${I.bank}Bank</span><div class="bankval num" data-bank="s">₹0</div></div></div>` : ''}`;
   const catPick = () => `<div class="field"><span class="label">Category</span><div class="catpick">${S.cats.map(c => `<button class="chip accent ${F.cat === c ? 'on' : ''}" data-act="cat" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div></div>`;
 
   function draw() {
@@ -717,6 +719,11 @@ function openForm(preset = {}) {
     refresh();
   }
 
+  function srcErr() {
+    if (F.source !== 'both') return '';
+    const c = toP(F.cashPart), t = toP(F.amount);
+    return c <= 0 ? 'Enter the cash part' : c >= t ? `Cash part must be less than ${fmt(t)}` : '';
+  }
   function calc() {
     const total = toP(F.amount), r = { total, err: '', warn: '', txn: null };
     const base = { id: editing ? editing.id : uid(), ts: editing ? editing.ts : Date.now(), date: F.date || today(), desc: F.desc.trim(), ...(F.photos.length ? { photos: F.photos.slice() } : {}) };
@@ -751,6 +758,7 @@ function openForm(preset = {}) {
       if (!total) r.err = 'Enter an amount';
       else if (needF && !F.friend) r.err = 'Choose a friend';
       else if (!F.source) r.err = 'Choose Cash or Bank';
+      else if (srcErr()) r.err = srcErr();
       else if (F.inKind === 'income') r.txn = { ...base, type: 'income', amount: total, source: F.source };
       else if (F.inKind === 'refund') r.txn = { ...base, type: 'refund', amount: total, source: F.source, cat: F.cat };
       else r.txn = { ...base, type: 'settle', dir: 'in', kind: F.inKind, friend: F.friend, amount: total, source: F.source };
@@ -761,11 +769,13 @@ function openForm(preset = {}) {
       }
     } else if (F.type === 'out') {
       if (!total) r.err = 'Enter an amount'; else if (!F.friend) r.err = 'Choose a friend'; else if (!F.source) r.err = 'Choose Cash or Bank';
+      else if (srcErr()) r.err = srcErr();
       else r.txn = { ...base, type: 'settle', dir: 'out', kind: F.outKind, friend: F.friend, amount: total, source: F.source };
     } else if (F.type === 'transfer') {
       if (!total) r.err = 'Enter an amount';
       else r.txn = { ...base, type: 'transfer', from: F.from, to: F.from === 'bank' ? 'cash' : 'bank', amount: total };
     }
+    if (r.txn && (F.type === 'in' || F.type === 'out') && F.source === 'both') r.txn.cashPart = toP(F.cashPart);
     if (r.txn && !r.warn) {
       const d = L.txnBalance(r.txn), od = editing ? L.txnBalance(editing) : { cash: 0, bank: 0 };
       const nc = D.bal.cash + d.cash - od.cash, nb = D.bal.bank + d.bank - od.bank;
@@ -778,6 +788,7 @@ function openForm(preset = {}) {
   function refresh() {
     const r = calc();
     (r.rows || []).forEach((p, i) => { const el = $(`[data-bank="${i}"]`, body); if (el) el.textContent = fmt(Math.max(0, p.amount - toP(p.cashAmt))); });
+    const sb = $('[data-bank="s"]', body); if (sb) sb.textContent = fmt(Math.max(0, toP(F.amount) - toP(F.cashPart)));
     const rem = $('#fremain', body);
     if (rem) {
       if (F.payers.length > 1) rem.innerHTML = r.remaining === 0 && r.total ? `<span class="pos">✓ Fully covered</span><span class="num">${fmt(r.total)}</span>` : `<span class="${r.remaining < 0 ? 'neg' : 'muted'}">${r.remaining < 0 ? 'Over by' : 'Remaining'}</span><span class="num ${r.remaining < 0 ? 'neg' : ''}">${fmt(Math.abs(r.remaining))}</span>`;
@@ -810,6 +821,7 @@ function openForm(preset = {}) {
     else if (f === 'date') F.date = el.value;
     else if (f === 'pamt') F.payers[+el.dataset.i].amt = el.value;
     else if (f === 'pcash') F.payers[+el.dataset.i].cashAmt = el.value;
+    else if (f === 'scash') F.cashPart = el.value;
     else if (f === 'val') F.vals[el.dataset.who] = el.value;
     refresh();
   });
@@ -845,7 +857,7 @@ function openForm(preset = {}) {
     else if (a === 'inkind') { F.inKind = v; }
     else if (a === 'outkind') { F.outKind = v; }
     else if (a === 'friend') { F.friend = b.dataset.who; }
-    else if (a === 'src') { F.source = v; }
+    else if (a === 'src') { F.source = v; if (v === 'both') setTimeout(() => { const x = $('[data-f="scash"]', body); x && x.focus(); }, 0); }
     else if (a === 'dir') { F.from = v; }
     else if (a === 'viewphoto') { viewPhoto(b.dataset.pid2); return; }
     else if (a === 'rmphoto') { F.photos = F.photos.filter(x => x !== b.dataset.pid2); }
@@ -860,7 +872,7 @@ function openForm(preset = {}) {
     const r = refresh(); if (!r.txn) return;
     if (r.txn.date > today() && !await ask('Future date', 'This transaction is dated in the future. Save it anyway?', 'Save')) return;
     if (editing) { const i = S.txns.findIndex(x => x.id === editing.id); S.txns[i] = r.txn; } else S.txns.push(r.txn);
-    const src = r.txn.source || (r.txn.payers || []).find(p => p.who === ME)?.source; if (src) S.settings.lastSource = src;
+    const src = r.txn.source || (r.txn.payers || []).find(p => p.who === ME)?.source; if (src && src !== 'both') S.settings.lastSource = src;
     const d = L.txnBalance(r.txn);
     const eff = [d.cash ? `Cash ${fmt(d.cash, { plus: true })}` : '', d.bank ? `Bank ${fmt(d.bank, { plus: true })}` : ''].filter(Boolean).join(' · ');
     sheet.close(); commit(); haptic();
