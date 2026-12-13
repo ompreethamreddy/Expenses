@@ -234,3 +234,11 @@ summary::-webkit-details-marker{display:none}
 .ttitle .pic svg{width:14px;height:14px;vertical-align:-2px;margin-left:6px;color:var(--faint)}
 .srcbtn{font-size:.9rem}
 .hint{white-space:pre-line}
+.installcard{display:flex;align-items:center;gap:12px;background:var(--surface);border:.5px solid var(--border);border-radius:var(--r);padding:12px 10px 12px 12px}
+.installcard img{width:44px;height:44px;border-radius:11px;flex:none}
+.ibtn{background:var(--accent);color:#fff;font-weight:600;font-size:.88rem;padding:8px 14px;border-radius:999px;flex:none}
+.ibtn:active{background:var(--accent-press)}
+#h-banner:empty{display:none}
+#h-banner>*+*{margin-top:12px}
+.isteps{padding-left:22px;display:grid;gap:12px;font-size:.95rem;line-height:1.4}
+.isteps li::marker{color:var(--accent);font-weight:700}

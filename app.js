@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 const L = window.Ledger, ME = L.ME;
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -126,6 +126,31 @@ function toast(msg, action) {
   t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, action ? 5000 : 2600);
 }
 function hideToast() { $('#toast').classList.remove('show'); }
+
+/* ---------- install (Add to Home Screen) ---------- */
+let installPrompt = null, justInstalled = false;
+const isStandalone = () => ANDROID || navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const inFrame = (() => { try { return window.top !== window; } catch (e) { return true; } })();
+const canInstall = () => !isStandalone() && !justInstalled && !inFrame;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; try { renderHome(); renderSettings(); } catch (err) {} });
+window.addEventListener('appinstalled', () => { installPrompt = null; justInstalled = true; toast('SplitLedger installed'); try { renderHome(); renderSettings(); } catch (err) {} });
+const SHARE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;vertical-align:-3px"><path d="M12 15V3M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>';
+async function installApp() {
+  if (installPrompt) {
+    const p = installPrompt; installPrompt = null;
+    p.prompt();
+    try { const r = await p.userChoice; if (r.outcome !== 'accepted') installPrompt = p; } catch (e) {}
+    renderHome(); renderSettings(); return;
+  }
+  const steps = isIOS
+    ? [`Tap the <b>Share</b> button ${SHARE_ICON} in Safari's toolbar`, 'Scroll down and tap <b>Add to Home Screen</b>', 'Tap <b>Add</b>. SplitLedger appears on your home screen', 'Open it from the new icon from now on']
+    : ['Tap Chrome\'s <b>⋮</b> menu (top right)', 'Tap <b>Install app</b> or <b>Add to Home screen</b>', 'Tap <b>Install</b>. SplitLedger appears with your apps', 'Open it from the new icon from now on'];
+  const body = h(`<div><p class="muted" style="font-size:.92rem;margin-bottom:10px">Installing makes SplitLedger open full-screen like an app and work offline.</p>
+    <ol class="isteps">${steps.map(x => `<li>${x}</li>`).join('')}</ol>
+    ${isIOS && /crios|fxios|edgios/i.test(navigator.userAgent) ? '<p class="hint" style="text-align:left">If you don\'t see Add to Home Screen, open this page in Safari.</p>' : ''}</div>`);
+  openSheet({ title: 'Install SplitLedger', body });
+}
 
 /* ---------- number animation ---------- */
 function setNum(el, p, opts) {
@@ -348,10 +373,13 @@ function renderHome() {
   $('#h-cats').innerHTML = top.length ? '<div style="margin-top:10px">' + top.map(([c, v]) => `<div class="catbar"><span>${esc(c)}</span><div class="track"><div class="fill" style="width:${Math.max(4, v / max * 100)}%"></div></div><span class="num muted">${fmt(v)}</span></div>`).join('') + '</div>' : '';
   const rec = sortedTxns().slice(0, 5);
   $('#h-recent').innerHTML = rec.length ? `<div class="list">${rec.map(txRow).join('')}</div>` : `<div class="card empty"><div class="serif">Nothing here yet</div>Tap + to add your first transaction.</div>`;
+  const showInstall = canInstall() && !S.settings.installDismissed && (installPrompt || isIOS);
   const since = S.settings.lastBackup || Math.min(...S.txns.map(t => t.ts || Date.now()), Date.now());
   const due = S.settings.backupReminder && S.txns.length > 1 && Date.now() - since > 7 * 864e5;
-  $('#h-banner').innerHTML = due ? `<div class="banner"><span>It's been a while since your last backup.</span><button class="link" id="h-bk">Back up</button></div>` : '';
+  $('#h-banner').innerHTML = (showInstall ? `<div class="installcard"><img src="icons/icon-192.png" alt=""><div class="tmain"><div class="ttitle">Install SplitLedger</div><div class="tsub">Works offline, like an app</div></div><button class="ibtn" id="h-inst">Install</button><button class="rm" id="h-instx" aria-label="Dismiss">${I.x}</button></div>` : '')
+    + (due ? `<div class="banner"><span>It's been a while since your last backup.</span><button class="link" id="h-bk">Back up</button></div>` : '');
   if (due) $('#h-bk').onclick = exportJSON;
+  if (showInstall) { $('#h-inst').onclick = installApp; $('#h-instx').onclick = () => { S.settings.installDismissed = true; persist(); renderHome(); }; }
 }
 
 /* History */
@@ -479,6 +507,7 @@ function renderSettings() {
   const st = S.settings, v = $('#v-settings');
   const opening = S.txns.find(t => t.type === 'opening');
   v.innerHTML = `
+  ${canInstall() ? `<div class="day">App</div><div class="list"><button class="setrow" data-s="install"><span>Install app</span><span class="v">${installPrompt ? 'Ready' : isIOS ? 'Add to Home Screen' : 'How to'}</span></button></div>` : ''}
   <div class="day">Appearance</div>
   <div class="seg" id="theme">${['system', 'light', 'dark'].map(k => `<button class="${st.theme === k ? 'on' : ''}" data-k="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
   <div class="day">Money</div>
@@ -498,6 +527,7 @@ function renderSettings() {
   $('#theme').onclick = e => { const b = e.target.closest('[data-k]'); if (!b) return; st.theme = b.dataset.k; applyTheme(); persist(); renderSettings(); };
   v.querySelectorAll('[data-s]').forEach(b => b.onclick = () => {
     const k = b.dataset.s;
+    if (k === 'install') installApp();
     if (k === 'opening') openingSheet();
     if (k === 'cats') catsSheet();
     if (k === 'export') exportJSON();
