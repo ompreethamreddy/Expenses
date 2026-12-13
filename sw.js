@@ -1,5 +1,5 @@
 /* SplitLedger service worker: cache-first app shell, background refresh */
-const CACHE = 'splitledger-v1.2.0';
+const CACHE = 'splitledger-v1.3.0';
 const SHELL = ['./', 'index.html', 'styles.css', 'ledger.js', 'app.js', 'manifest.json', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

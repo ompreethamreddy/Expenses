@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 const L = window.Ledger, ME = L.ME;
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -43,6 +43,7 @@ const I = {
   bag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l-1 12H6z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   refund: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5"/></svg>',
+  camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l1.5-2.5h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg>',
   flag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>',
   filter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg>',
 };
@@ -53,7 +54,48 @@ const DB = {
   open() { return new Promise((res, rej) => { const r = indexedDB.open('splitledger', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => { this.db = r.result; res(); }; r.onerror = () => rej(r.error); }); },
   get(k) { return new Promise((res, rej) => { const r = this.db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
   put(k, v) { return new Promise((res, rej) => { const tx = this.db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); },
+  del(k) { return new Promise((res, rej) => { const tx = this.db.transaction('kv', 'readwrite'); tx.objectStore('kv').delete(k); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); },
+  keys() { return new Promise((res, rej) => { const r = this.db.transaction('kv').objectStore('kv').getAllKeys(); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
 };
+/* ---------- photos ---------- */
+const MAX_PHOTOS = 6;
+const photoURLs = new Map();
+const sessionPhotos = new Set(); // photos added since the app opened are never cleaned up
+async function photoURL(id) {
+  if (photoURLs.has(id)) return photoURLs.get(id);
+  const b = await DB.get('p:' + id); if (!b) return '';
+  const u = URL.createObjectURL(b); photoURLs.set(id, u); return u;
+}
+function fillPhotos(root) { $$('img[data-pid]', root).forEach(async im => { if (!im.getAttribute('src')) im.src = await photoURL(im.dataset.pid); }); }
+async function compressImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Could not read this image')); i.src = url; });
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('Could not process this image')), 'image/jpeg', 0.8));
+  } finally { URL.revokeObjectURL(url); }
+}
+async function savePhoto(file) { const blob = await compressImage(file); const id = 'ph_' + uid(); sessionPhotos.add(id); await DB.put('p:' + id, blob); return id; }
+function viewPhoto(id) {
+  const ov = h(`<div class="viewer"><img alt="Transaction photo"><button class="xbtn" aria-label="Close">${'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>'}</button></div>`);
+  document.body.appendChild(ov); photoURL(id).then(u => $('img', ov).src = u);
+  requestAnimationFrame(() => ov.classList.add('show'));
+  ov.onclick = () => { ov.classList.remove('show'); setTimeout(() => ov.remove(), 260); };
+}
+const blobToDataURL = b => new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(b); });
+function dataURLToBlob(du) {
+  const [head, data] = du.split(','); const mime = (head.match(/data:([^;]+)/) || [])[1] || 'image/jpeg';
+  const bin = atob(data); const arr = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr], { type: mime });
+}
+async function cleanupPhotos() {
+  try {
+    const used = new Set(S.txns.flatMap(t => t.photos || []));
+    for (const k of await DB.keys()) if (typeof k === 'string' && k.startsWith('p:') && !used.has(k.slice(2)) && !sessionPhotos.has(k.slice(2))) await DB.del(k);
+  } catch (e) {}
+}
 const DEFAULT_CATS = ['Food', 'Groceries', 'Travel', 'Rent', 'Shopping', 'Bills', 'Entertainment', 'Health', 'Other'];
 const fresh = () => ({ v: 1, friends: [], txns: [], cats: DEFAULT_CATS.slice(), settings: { theme: 'system', backupReminder: true, lastBackup: 0, lastSource: 'bank', setup: false } });
 let S = fresh();
@@ -200,7 +242,7 @@ function txRow(t) {
     amt = `<span class="${inflow ? 'pos' : ''}">${inflow ? '+' : '−'}${fmt(t.amount)}</span>`;
   }
   return `<div class="txwrap" data-id="${t.id}"><div class="txactions"><button class="ed" data-act="edit">Edit</button><button class="del" data-act="del">Delete</button></div>
-  <div class="tx"><div class="ticon ${ic}">${svg}</div><div class="tmain"><div class="ttitle">${esc(txTitle(t))}</div><div class="tsub">${sub}</div></div>
+  <div class="tx"><div class="ticon ${ic}">${svg}</div><div class="tmain"><div class="ttitle">${esc(txTitle(t))}${t.photos && t.photos.length ? `<span class="pic">${I.camera}</span>` : ''}</div><div class="tsub">${sub}</div></div>
   <div class="tamt num"><div class="a">${amt}</div>${s2 ? `<div class="s">${s2}</div>` : ''}</div></div></div>`;
 }
 const sortedTxns = () => S.txns.slice().sort((a, b) => b.date.localeCompare(a.date) || (a.type === 'opening') - (b.type === 'opening') || (b.ts || 0) - (a.ts || 0));
@@ -515,7 +557,9 @@ async function shareOrDownload(name, text, type) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); return true;
 }
 async function exportJSON() {
-  const ok = await shareOrDownload(`SplitLedger-backup-${today()}.json`, JSON.stringify({ app: 'SplitLedger', exported: new Date().toISOString(), data: S }), 'application/json');
+  const photos = {};
+  for (const id of new Set(S.txns.flatMap(t => t.photos || []))) { const b = await DB.get('p:' + id).catch(() => null); if (b) photos[id] = await blobToDataURL(b); }
+  const ok = await shareOrDownload(`SplitLedger-backup-${today()}.json`, JSON.stringify({ app: 'SplitLedger', exported: new Date().toISOString(), data: S, photos }), 'application/json');
   if (ok) { S.settings.lastBackup = Date.now(); persist(); renderSettings(); renderHome(); toast('Backup created'); }
 }
 function exportCSV() {
@@ -535,7 +579,9 @@ $('#importFile').addEventListener('change', async e => {
     const j = JSON.parse(await f.text()); const d = j.data || j;
     if (!Array.isArray(d.txns) || !Array.isArray(d.friends)) throw new Error('Not a SplitLedger backup');
     if (S.txns.length && !await ask('Restore backup?', `This replaces your current data with the backup (${d.txns.length} transactions).`, 'Restore', true)) return;
+    if (j.photos) for (const [id, du] of Object.entries(j.photos)) { try { await DB.put('p:' + id, dataURLToBlob(du)); photoURLs.delete(id); } catch (e) {} }
     S = Object.assign(fresh(), d); S.settings = Object.assign(fresh().settings, d.settings, { setup: true });
+    sheets.slice().forEach(x => x.close());
     applyTheme(); commit(); toast(`Restored ${d.txns.length} transactions`); haptic();
   } catch (err) { toast('Could not restore: ' + err.message); }
 });
@@ -555,8 +601,11 @@ function showTxn(t) {
   const eff = [d.cash ? `Cash ${fmt(d.cash, { plus: true })}` : '', d.bank ? `Bank ${fmt(d.bank, { plus: true })}` : ''].filter(Boolean).join(' · ') || 'No change';
   rows += `<div class="day">Your balances</div><div class="kv"><span>Effect</span><span class="num">${eff}</span></div>`;
   if (t.desc && t.type !== 'expense' && t.type !== 'income') rows += `<div class="kv"><span>Note</span><span>${esc(t.desc)}</span></div>`;
+  if (t.photos && t.photos.length) rows += `<div class="day">Photos</div><div class="photos big">${t.photos.map(id => `<div class="ph"><img data-pid="${id}" data-view="${id}" alt="Photo"></div>`).join('')}</div>`;
   const amt = t.type === 'opening' ? (t.cash || 0) + (t.bank || 0) : t.amount;
   const body = h(`<div><div style="text-align:center;padding:4px 0 10px"><div class="huge num">${fmt(amt)}</div></div>${rows}</div>`);
+  fillPhotos(body);
+  body.addEventListener('click', e => { const v = e.target.closest('[data-view]'); if (v) viewPhoto(v.dataset.view); });
   const foot = h(`<div class="row2"><button class="btn ghost" data-a="del" style="color:var(--neg)">Delete</button><button class="btn" data-a="edit">Edit</button></div>`);
   const s = openSheet({ title: txTitle(t), body, foot });
   foot.onclick = e => { const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return; s.close(); if (a === 'edit') setTimeout(() => editTxn(t), 120); else deleteTxn(t); };
@@ -568,7 +617,7 @@ function deleteTxn(t) {
 }
 function editTxn(t) {
   if (t.type === 'opening') return openingSheet();
-  const p = { edit: t, amount: rupees(t.amount), desc: t.desc || '', date: t.date, cat: t.cat };
+  const p = { edit: t, amount: rupees(t.amount), desc: t.desc || '', date: t.date, cat: t.cat, photos: (t.photos || []).slice() };
   if (t.type === 'expense') Object.assign(p, {
     type: 'expense', kind: t.kind, method: t.method || 'equal',
     payers: (() => {
@@ -598,7 +647,7 @@ function openForm(preset = {}) {
   const F = Object.assign({
     type: 'expense', amount: '', desc: '', cat: S.cats[0] || 'Other', date: today(), kind: 'personal',
     payers: [{ who: ME, amt: '', source: last }], parts: [ME], method: 'equal', vals: {},
-    inKind: 'income', outKind: 'repay', friend: null, source: last, from: 'bank', to: 'cash', edit: null,
+    inKind: 'income', outKind: 'repay', friend: null, source: last, from: 'bank', to: 'cash', edit: null, photos: [],
   }, preset);
   if (!F.cat) F.cat = S.cats[0] || 'Other';
   const editing = F.edit;
@@ -661,14 +710,16 @@ function openForm(preset = {}) {
       <p class="hint">${F.from === 'bank' ? 'ATM withdrawal: moves money from your bank into cash.' : 'Cash deposit: moves cash into your bank.'} Not counted as spending.</p>
       <label class="field"><span class="label">Note (optional)</span><input class="input" data-f="desc" value="${esc(F.desc)}" enterkeyhint="done"></label>`;
     }
+    html += `<div class="field"><span class="label">Photos${F.photos.length ? ` · ${F.photos.length}` : ''}</span><div class="photos">${F.photos.map(id => `<div class="ph"><img data-pid="${id}" data-act="viewphoto" data-pid2="${id}" alt="Photo"><button class="phx" data-act="rmphoto" data-pid2="${id}" aria-label="Remove photo">${I.x}</button></div>`).join('')}${F.photos.length < MAX_PHOTOS ? `<label class="ph add">${I.camera}<span>Add photo</span><input type="file" accept="image/*" multiple data-f="photo" hidden></label>` : ''}</div></div>`;
     html += `<label class="field"><span class="label">Date</span><input class="input" type="date" data-f="date" value="${esc(F.date)}" max="2100-12-31"></label>`;
     body.innerHTML = html;
+    fillPhotos(body);
     refresh();
   }
 
   function calc() {
     const total = toP(F.amount), r = { total, err: '', warn: '', txn: null };
-    const base = { id: editing ? editing.id : uid(), ts: editing ? editing.ts : Date.now(), date: F.date || today(), desc: F.desc.trim() };
+    const base = { id: editing ? editing.id : uid(), ts: editing ? editing.ts : Date.now(), date: F.date || today(), desc: F.desc.trim(), ...(F.photos.length ? { photos: F.photos.slice() } : {}) };
     if (F.type === 'expense') {
       const rows = F.payers.length === 1 ? [{ ...F.payers[0], amount: total }] : F.payers.map(p => ({ ...p, amount: toP(p.amt) }));
       let bothErr = '';
@@ -764,6 +815,13 @@ function openForm(preset = {}) {
   });
   body.addEventListener('change', async e => {
     const el = e.target;
+    if (el.dataset.f === 'photo') {
+      const files = Array.from(el.files || []).slice(0, MAX_PHOTOS - F.photos.length); el.value = '';
+      if (!files.length) return;
+      toast(files.length > 1 ? `Adding ${files.length} photos…` : 'Adding photo…');
+      for (const f of files) { try { F.photos.push(await savePhoto(f)); } catch (err) { toast(err.message); } }
+      hideToast(); haptic(); draw(); return;
+    }
     if (el.dataset.f === 'pwho') {
       const i = +el.dataset.i;
       if (el.value === '__new') { const n = await askText('New friend', 'Name'); if (n) F.payers[i].who = addFriend(n); draw(); return; }
@@ -789,6 +847,8 @@ function openForm(preset = {}) {
     else if (a === 'friend') { F.friend = b.dataset.who; }
     else if (a === 'src') { F.source = v; }
     else if (a === 'dir') { F.from = v; }
+    else if (a === 'viewphoto') { viewPhoto(b.dataset.pid2); return; }
+    else if (a === 'rmphoto') { F.photos = F.photos.filter(x => x !== b.dataset.pid2); }
     else if (a === 'newfriend') {
       const n = await askText('New friend', 'Name'); if (!n) return; const id = addFriend(n);
       if (b.dataset.for === 'part') { if (!F.parts.includes(id)) F.parts.push(id); initVals(); } else F.friend = id;
@@ -831,6 +891,7 @@ async function boot() {
   D = L.compute(S.txns);
   renderAll();
   if (!S.settings.setup && !S.txns.length) setTimeout(() => openingSheet(true), 350);
+  cleanupPhotos();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   window.__SL = { get S() { return S; }, set S(v) { S = v; }, commit, L };
