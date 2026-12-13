@@ -156,7 +156,7 @@ public class MainActivity extends Activity {
       runOnUiThread(() -> web.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY));
     }
 
-    /** Saves a file to Downloads/SplitLedger. Returns "ok" or an error message. */
+    /** Saves a file to Downloads/Expenses. Returns "ok" or an error message. */
     @JavascriptInterface
     public String saveFile(String name, String base64, String mime) {
       try {
@@ -164,7 +164,7 @@ public class MainActivity extends Activity {
         ContentValues cv = new ContentValues();
         cv.put(MediaStore.Downloads.DISPLAY_NAME, name);
         cv.put(MediaStore.Downloads.MIME_TYPE, mime);
-        cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/SplitLedger");
+        cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Expenses");
         Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
         if (uri == null) return "Could not create the file";
         try (OutputStream os = getContentResolver().openOutputStream(uri)) {

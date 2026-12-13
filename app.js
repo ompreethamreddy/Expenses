@@ -1,8 +1,8 @@
-/* SplitLedger app */
+/* Expenses app */
 (function () {
 'use strict';
 const L = window.Ledger, ME = L.ME;
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -134,7 +134,7 @@ const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platfo
 const inFrame = (() => { try { return window.top !== window; } catch (e) { return true; } })();
 const canInstall = () => !isStandalone() && !justInstalled && !inFrame;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; try { renderHome(); renderSettings(); } catch (err) {} });
-window.addEventListener('appinstalled', () => { installPrompt = null; justInstalled = true; toast('SplitLedger installed'); try { renderHome(); renderSettings(); } catch (err) {} });
+window.addEventListener('appinstalled', () => { installPrompt = null; justInstalled = true; toast('Expenses installed'); try { renderHome(); renderSettings(); } catch (err) {} });
 const SHARE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;vertical-align:-3px"><path d="M12 15V3M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>';
 async function installApp() {
   if (installPrompt) {
@@ -144,12 +144,12 @@ async function installApp() {
     renderHome(); renderSettings(); return;
   }
   const steps = isIOS
-    ? [`Tap the <b>Share</b> button ${SHARE_ICON} in Safari's toolbar`, 'Scroll down and tap <b>Add to Home Screen</b>', 'Tap <b>Add</b>. SplitLedger appears on your home screen', 'Open it from the new icon from now on']
-    : ['Tap Chrome\'s <b>⋮</b> menu (top right)', 'Tap <b>Install app</b> or <b>Add to Home screen</b>', 'Tap <b>Install</b>. SplitLedger appears with your apps', 'Open it from the new icon from now on'];
-  const body = h(`<div><p class="muted" style="font-size:.92rem;margin-bottom:10px">Installing makes SplitLedger open full-screen like an app and work offline.</p>
+    ? [`Tap the <b>Share</b> button ${SHARE_ICON} in Safari's toolbar`, 'Scroll down and tap <b>Add to Home Screen</b>', 'Tap <b>Add</b>. Expenses appears on your home screen', 'Open it from the new icon from now on']
+    : ['Tap Chrome\'s <b>⋮</b> menu (top right)', 'Tap <b>Install app</b> or <b>Add to Home screen</b>', 'Tap <b>Install</b>. Expenses appears with your apps', 'Open it from the new icon from now on'];
+  const body = h(`<div><p class="muted" style="font-size:.92rem;margin-bottom:10px">Installing makes Expenses open full-screen like an app and work offline.</p>
     <ol class="isteps">${steps.map(x => `<li>${x}</li>`).join('')}</ol>
     ${isIOS && /crios|fxios|edgios/i.test(navigator.userAgent) ? '<p class="hint" style="text-align:left">If you don\'t see Add to Home Screen, open this page in Safari.</p>' : ''}</div>`);
-  openSheet({ title: 'Install SplitLedger', body });
+  openSheet({ title: 'Install Expenses', body });
 }
 
 /* ---------- number animation ---------- */
@@ -376,7 +376,7 @@ function renderHome() {
   const showInstall = canInstall() && !S.settings.installDismissed && (installPrompt || isIOS);
   const since = S.settings.lastBackup || Math.min(...S.txns.map(t => t.ts || Date.now()), Date.now());
   const due = S.settings.backupReminder && S.txns.length > 1 && Date.now() - since > 7 * 864e5;
-  $('#h-banner').innerHTML = (showInstall ? `<div class="installcard"><img src="icons/icon-192.png" alt=""><div class="tmain"><div class="ttitle">Install SplitLedger</div><div class="tsub">Works offline, like an app</div></div><button class="ibtn" id="h-inst">Install</button><button class="rm" id="h-instx" aria-label="Dismiss">${I.x}</button></div>` : '')
+  $('#h-banner').innerHTML = (showInstall ? `<div class="installcard"><img src="icons/icon-192.png" alt=""><div class="tmain"><div class="ttitle">Install Expenses</div><div class="tsub">Works offline, like an app</div></div><button class="ibtn" id="h-inst">Install</button><button class="rm" id="h-instx" aria-label="Dismiss">${I.x}</button></div>` : '')
     + (due ? `<div class="banner"><span>It's been a while since your last backup.</span><button class="link" id="h-bk">Back up</button></div>` : '');
   if (due) $('#h-bk').onclick = exportJSON;
   if (showInstall) { $('#h-inst').onclick = installApp; $('#h-instx').onclick = () => { S.settings.installDismissed = true; persist(); renderHome(); }; }
@@ -520,10 +520,10 @@ function renderSettings() {
     <button class="setrow" data-s="csv"><span>Export to CSV</span><span class="v">Spreadsheet</span></button>
     <button class="setrow" data-s="remind"><span>Weekly backup reminder</span><span class="switch ${st.backupReminder ? 'on' : ''}"></span></button>
   </div>
-  <p class="hint" style="text-align:left;margin:8px 6px 0">${ANDROID ? 'Your data is stored only on this phone. Uninstalling the app deletes it, so keep a backup (saved to Downloads › SplitLedger).' : 'Your data is stored only on this iPhone. Deleting the home screen icon deletes it, so keep a backup in Files or iCloud Drive.'}</p>
+  <p class="hint" style="text-align:left;margin:8px 6px 0">${ANDROID ? 'Your data is stored only on this phone. Uninstalling the app deletes it, so keep a backup (saved to Downloads › Expenses).' : 'Your data is stored only on this iPhone. Deleting the home screen icon deletes it, so keep a backup in Files or iCloud Drive.'}</p>
   <div class="day">Danger zone</div>
   <div class="list"><button class="setrow danger" data-s="reset"><span>Erase all data</span></button></div>
-  <p class="hint">SplitLedger ${VERSION} · ${S.txns.length} transactions</p>`;
+  <p class="hint">Expenses ${VERSION} · ${S.txns.length} transactions</p>`;
   $('#theme').onclick = e => { const b = e.target.closest('[data-k]'); if (!b) return; st.theme = b.dataset.k; applyTheme(); persist(); renderSettings(); };
   v.querySelectorAll('[data-s]').forEach(b => b.onclick = () => {
     const k = b.dataset.s;
@@ -554,7 +554,7 @@ function openingSheet(first) {
     <p class="hint" style="text-align:left;margin:6px 2px 0">The date your starting balances were correct. Add transactions after this date.</p>
     ${first ? '<button class="link" data-k="restore" style="margin-top:16px;display:block;width:100%;text-align:center">Restore from a backup instead</button>' : ''}</div>`);
   const foot = h(`<button class="btn">${first ? 'Get started' : 'Save'}</button>`);
-  const s = openSheet({ title: first ? 'Set up SplitLedger' : 'Opening balance', body, foot, onClose: () => { if (first && !S.settings.setup) { S.settings.setup = true; persist(); } } });
+  const s = openSheet({ title: first ? 'Set up Expenses' : 'Opening balance', body, foot, onClose: () => { if (first && !S.settings.setup) { S.settings.setup = true; persist(); } } });
   const restore = $('[data-k="restore"]', body); if (restore) restore.onclick = () => { s.close(); $('#importFile').click(); };
   foot.onclick = () => {
     const cash = toP($('[data-k="cash"]', body).value), bank = toP($('[data-k="bank"]', body).value);
@@ -583,7 +583,7 @@ async function shareOrDownload(name, text, type) {
   if (ANDROID) {
     const b64 = (await blobToDataURL(blob)).split(',')[1];
     const res = window.AndroidBridge.saveFile(name, b64, type);
-    if (res === 'ok') { toast('Saved to Downloads › SplitLedger'); return true; }
+    if (res === 'ok') { toast('Saved to Downloads › Expenses'); return true; }
     toast('Could not save: ' + res); return false;
   }
   const file = new File([blob], name, { type });
@@ -596,7 +596,7 @@ async function shareOrDownload(name, text, type) {
 async function exportJSON() {
   const photos = {};
   for (const id of new Set(S.txns.flatMap(t => t.photos || []))) { const b = await DB.get('p:' + id).catch(() => null); if (b) photos[id] = await blobToDataURL(b); }
-  const ok = await shareOrDownload(`SplitLedger-backup-${today()}.json`, JSON.stringify({ app: 'SplitLedger', exported: new Date().toISOString(), data: S, photos }), 'application/json');
+  const ok = await shareOrDownload(`Expenses-backup-${today()}.json`, JSON.stringify({ app: 'Expenses', exported: new Date().toISOString(), data: S, photos }), 'application/json');
   if (ok) { S.settings.lastBackup = Date.now(); persist(); renderSettings(); renderHome(); if (!ANDROID) toast('Backup created'); }
 }
 function exportCSV() {
@@ -608,13 +608,13 @@ function exportCSV() {
       ((t.amount ?? ((t.cash || 0) + (t.bank || 0))) / 100).toFixed(2), (L.myShare(t) / 100).toFixed(2), (L.myPaid(t) / 100).toFixed(2), (d.cash / 100).toFixed(2), (d.bank / 100).toFixed(2),
       t.type === 'expense' ? paidByText(t) : '', t.type === 'expense' ? t.shares.map(s => `${nameOf(s.who)} ${(s.amount / 100).toFixed(2)}`).join('; ') : '']);
   }
-  shareOrDownload(`SplitLedger-${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\n'), 'text/csv');
+  shareOrDownload(`Expenses-${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\n'), 'text/csv');
 }
 $('#importFile').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try {
     const j = JSON.parse(await f.text()); const d = j.data || j;
-    if (!Array.isArray(d.txns) || !Array.isArray(d.friends)) throw new Error('Not a SplitLedger backup');
+    if (!Array.isArray(d.txns) || !Array.isArray(d.friends)) throw new Error('Not a Expenses backup');
     if (S.txns.length && !await ask('Restore backup?', `This replaces your current data with the backup (${d.txns.length} transactions).`, 'Restore', true)) return;
     if (j.photos) for (const [id, du] of Object.entries(j.photos)) { try { await DB.put('p:' + id, dataURLToBlob(du)); photoURLs.delete(id); } catch (e) {} }
     S = Object.assign(fresh(), d); S.settings = Object.assign(fresh().settings, d.settings, { setup: true });

@@ -62,7 +62,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/release/app-release.apk SplitLedger.apk
-          gh release view apk >/dev/null 2>&1 || gh release create apk --title "SplitLedger for Android" --notes "Latest Android build of SplitLedger. Download SplitLedger.apk below and open it on your Android phone."
-          gh release edit apk --title "SplitLedger for Android (v$VERSION_NAME)"
-          gh release upload apk SplitLedger.apk --clobber
+          cp android/app/build/outputs/apk/release/app-release.apk Expenses.apk
+          gh release view apk >/dev/null 2>&1 || gh release create apk --title "Expenses for Android" --notes "Latest Android build of Expenses. Download Expenses.apk below and open it on your Android phone."
+          gh release edit apk --title "Expenses for Android (v$VERSION_NAME)"
+          gh release upload apk Expenses.apk --clobber
