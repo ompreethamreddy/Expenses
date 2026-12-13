@@ -213,3 +213,9 @@ select.input{-webkit-appearance:none;appearance:none;background-image:linear-gra
 #ftype button{font-size:.78rem;padding:7px 2px}
 summary::-webkit-details-marker{display:none}
 .setrow .rm{margin:-6px -6px -6px 0}
+.bothrow{grid-column:1/3;display:grid;grid-template-columns:1fr 1fr;gap:8px;animation:rowin .25s var(--ease)}
+.bothcell{display:flex;flex-direction:column;gap:4px}
+.bothcell>span{display:flex;align-items:center;gap:5px;font-size:.74rem;font-weight:600;color:var(--muted)}
+.bothcell>span svg{width:14px;height:14px}
+.bothcell .input{height:40px;background:var(--surface)}
+.bankval{height:40px;border-radius:12px;border:.5px dashed var(--border);display:flex;align-items:center;padding:0 12px;font-weight:600;color:var(--text);background:var(--surface2)}

@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 const L = window.Ledger, ME = L.ME;
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -191,7 +191,7 @@ function txRow(t) {
   if (t.type === 'expense') {
     sub = `<span class="tag ${t.kind === 'split' ? 'split' : ''}">${t.kind === 'split' ? 'Split' : 'Personal'}</span>${esc(paidByText(t))}`;
     amt = fmt(t.amount);
-    const ms = L.myShare(t); s2 = t.kind === 'split' ? `Your share ${fmt(ms)}` : (L.myPaid(t) ? srcName(t.payers.find(p => p.who === ME).source) : `Paid by ${esc(nameOf(t.payers[0].who))}`);
+    const ms = L.myShare(t); s2 = t.kind === 'split' ? `Your share ${fmt(ms)}` : (L.myPaid(t) ? [...new Set(t.payers.filter(p => p.who === ME).map(p => srcName(p.source)))].join(' + ') : `Paid by ${esc(nameOf(t.payers[0].who))}`);
   } else if (t.type === 'transfer') { sub = `${srcName(t.from)} → ${srcName(t.to)}`; amt = fmt(t.amount); }
   else if (t.type === 'opening') { sub = `Cash ${fmt(t.cash || 0)} · Bank ${fmt(t.bank || 0)}`; amt = fmt((t.cash || 0) + (t.bank || 0)); }
   else {
@@ -568,7 +568,18 @@ function editTxn(t) {
   const p = { edit: t, amount: rupees(t.amount), desc: t.desc || '', date: t.date, cat: t.cat };
   if (t.type === 'expense') Object.assign(p, {
     type: 'expense', kind: t.kind, method: t.method || 'equal',
-    payers: t.payers.map(x => ({ who: x.who, amt: rupees(x.amount), source: x.source || S.settings.lastSource })),
+    payers: (() => {
+      const mine = t.payers.filter(x => x.who === ME), mixed = new Set(mine.map(x => x.source)).size > 1, rows = [];
+      let merged = false;
+      for (const x of t.payers) {
+        if (x.who === ME && mixed) {
+          if (merged) continue; merged = true;
+          const tot = mine.reduce((a, m) => a + m.amount, 0), c = mine.filter(m => m.source === 'cash').reduce((a, m) => a + m.amount, 0);
+          rows.push({ who: ME, amt: rupees(tot), source: 'both', cashAmt: rupees(c) });
+        } else rows.push({ who: x.who, amt: rupees(x.amount), source: x.source || S.settings.lastSource });
+      }
+      return rows;
+    })(),
     parts: t.shares.map(s => s.who),
     vals: Object.fromEntries((t.split || []).map(s => [s.who, t.method === 'exact' ? rupees(s.value) : String(s.value)])),
   });
@@ -621,7 +632,8 @@ function openForm(preset = {}) {
       ${F.payers.map((p, i) => `<div class="prow" style="${F.payers.length === 1 ? 'grid-template-columns:1fr' : ''}">
         <select class="input" data-f="pwho" data-i="${i}"><option value="${ME}" ${p.who === ME ? 'selected' : ''}>You</option>${friendsSorted().map(f => `<option value="${f.id}" ${p.who === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}<option value="__new">+ New friend…</option></select>
         ${F.payers.length > 1 ? `<input class="input num" data-f="pamt" data-i="${i}" inputmode="decimal" placeholder="₹0" value="${esc(p.amt)}"><button class="rm" data-act="rmpayer" data-i="${i}" aria-label="Remove">${I.x}</button>` : ''}
-        ${p.who === ME ? `<div class="mini-src" style="${F.payers.length === 1 ? 'grid-column:1' : ''}">${['cash', 'bank'].map(s => `<button class="${p.source === s ? 'on' : ''}" data-act="psrc" data-i="${i}" data-v="${s}">${s === 'cash' ? 'Cash' : 'Bank'}</button>`).join('')}</div>` : ''}
+        ${p.who === ME ? `<div class="mini-src" style="${F.payers.length === 1 ? 'grid-column:1' : ''}">${[['cash', 'Cash'], ['bank', 'Bank'], ['both', 'Cash + Bank']].map(([s, l]) => `<button class="${p.source === s ? 'on' : ''}" data-act="psrc" data-i="${i}" data-v="${s}">${l}</button>`).join('')}</div>
+        ${p.source === 'both' ? `<div class="bothrow" style="${F.payers.length === 1 ? 'grid-column:1' : ''}"><label class="bothcell"><span>${I.cash}Cash</span><input class="input num" data-f="pcash" data-i="${i}" inputmode="decimal" placeholder="₹0" value="${esc(p.cashAmt || '')}"></label><div class="bothcell"><span>${I.bank}Bank</span><div class="bankval num" data-bank="${i}">₹0</div></div></div>` : ''}` : ''}
       </div>`).join('')}
       <button class="addrow" data-act="addpayer">${I.plus}Add another payer</button><div class="remain" id="fremain"></div></div>`;
       if (F.kind === 'split') {
@@ -655,8 +667,18 @@ function openForm(preset = {}) {
     const total = toP(F.amount), r = { total, err: '', warn: '', txn: null };
     const base = { id: editing ? editing.id : uid(), ts: editing ? editing.ts : Date.now(), date: F.date || today(), desc: F.desc.trim() };
     if (F.type === 'expense') {
-      const payers = (F.payers.length === 1 ? [{ ...F.payers[0], amount: total }] : F.payers.map(p => ({ ...p, amount: toP(p.amt) })))
-        .map(p => p.who === ME ? { who: ME, amount: p.amount, source: p.source } : { who: p.who, amount: p.amount });
+      const rows = F.payers.length === 1 ? [{ ...F.payers[0], amount: total }] : F.payers.map(p => ({ ...p, amount: toP(p.amt) }));
+      let bothErr = '';
+      const payers = [];
+      for (const p of rows) {
+        if (p.who !== ME) { payers.push({ who: p.who, amount: p.amount }); continue; }
+        if (p.source === 'both') {
+          const c = toP(p.cashAmt), b = p.amount - c;
+          if (p.amount > 0 && !bothErr && (c <= 0 || b <= 0)) bothErr = c <= 0 ? 'Enter how much you paid in cash' : `Cash part must be less than ${fmt(p.amount)}`;
+          payers.push({ who: ME, amount: c, source: 'cash' }, { who: ME, amount: b, source: 'bank' });
+        } else payers.push({ who: ME, amount: p.amount, source: p.source });
+      }
+      r.rows = rows;
       const paid = payers.reduce((a, p) => a + p.amount, 0); r.remaining = total - paid;
       const method = F.kind === 'personal' ? 'equal' : F.method;
       const parts = F.kind === 'personal' ? [{ who: ME, value: 1 }] : F.parts.map(w => ({ who: w, value: method === 'exact' ? toP(F.vals[w]) : Number(F.vals[w] || 0) }));
@@ -664,7 +686,8 @@ function openForm(preset = {}) {
       r.shares = shares; r.method = method; r.parts = parts;
       if (!total) r.err = 'Enter an amount';
       else if (F.kind === 'split' && !F.parts.some(w => w !== ME)) r.err = 'Pick at least one friend to split with';
-      else if (F.payers.length > 1 && payers.some(p => p.amount <= 0)) r.err = 'Each payer needs an amount';
+      else if (F.payers.length > 1 && rows.some(p => p.amount <= 0)) r.err = 'Each payer needs an amount';
+      else if (bothErr) r.err = bothErr;
       else if (r.remaining > 0) r.err = `${fmt(r.remaining)} still to be covered by payers`;
       else if (r.remaining < 0) r.err = `Payers add up to ${fmt(-r.remaining)} more than the total`;
       else if (!shares) r.err = method === 'exact' ? 'Exact amounts must add up to the total' : method === 'percent' ? 'Percentages must add up to 100%' : 'Enter shares';
@@ -700,6 +723,7 @@ function openForm(preset = {}) {
 
   function refresh() {
     const r = calc();
+    (r.rows || []).forEach((p, i) => { const el = $(`[data-bank="${i}"]`, body); if (el) el.textContent = fmt(Math.max(0, p.amount - toP(p.cashAmt))); });
     const rem = $('#fremain', body);
     if (rem) {
       if (F.payers.length > 1) rem.innerHTML = r.remaining === 0 && r.total ? `<span class="pos">✓ Fully covered</span><span class="num">${fmt(r.total)}</span>` : `<span class="${r.remaining < 0 ? 'neg' : 'muted'}">${r.remaining < 0 ? 'Over by' : 'Remaining'}</span><span class="num ${r.remaining < 0 ? 'neg' : ''}">${fmt(Math.abs(r.remaining))}</span>`;
@@ -731,6 +755,7 @@ function openForm(preset = {}) {
     else if (f === 'desc') F.desc = el.value;
     else if (f === 'date') F.date = el.value;
     else if (f === 'pamt') F.payers[+el.dataset.i].amt = el.value;
+    else if (f === 'pcash') F.payers[+el.dataset.i].cashAmt = el.value;
     else if (f === 'val') F.vals[el.dataset.who] = el.value;
     refresh();
   });
@@ -747,7 +772,7 @@ function openForm(preset = {}) {
     const a = b.dataset.act, v = b.dataset.v;
     if (a === 'kind') { F.kind = v; if (v === 'split' && F.parts.length < 2) F.parts = [ME]; initVals(); }
     else if (a === 'cat') { F.cat = v; $$('[data-act="cat"]', body).forEach(x => x.classList.toggle('on', x.dataset.v === v)); haptic(); return; }
-    else if (a === 'psrc') { F.payers[+b.dataset.i].source = v; }
+    else if (a === 'psrc') { F.payers[+b.dataset.i].source = v; if (v === 'both') setTimeout(() => { const x = $(`[data-f="pcash"][data-i="${b.dataset.i}"]`, body); x && x.focus(); }, 0); }
     else if (a === 'addpayer') {
       if (F.payers.length === 1) F.payers[0].amt = F.amount;
       const used = new Set(F.payers.map(p => p.who)); const next = friendsSorted().find(f => !used.has(f.id));
